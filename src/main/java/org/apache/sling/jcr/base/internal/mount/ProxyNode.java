@@ -52,6 +52,7 @@ import java.math.BigDecimal;
 import java.util.Calendar;
 
 import org.apache.jackrabbit.api.JackrabbitNode;
+import org.apache.jackrabbit.oak.commons.PathUtils;
 
 public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
     public ProxyNode(ProxySession mountSession, Node node) {
@@ -216,7 +217,10 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
 
     @Override
     public Property getProperty(String relPath) throws PathNotFoundException, RepositoryException {
-        return this.mountSession.wrap(this.delegate.getProperty(relPath));
+        if (resolvesLocally(relPath)) {
+            return this.mountSession.wrap(this.delegate.getProperty(relPath));
+        }
+        return this.mountSession.getProperty(concat(getPath(), relPath));
     }
 
     @Override
@@ -569,18 +573,34 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
     }
 
     // --- org.apache.jackrabbit.api.JackrabbitNode ---------------------------------------------------------
-    // The mounted repository is Jackrabbit/Oak-backed, and AEM casts nodes to JackrabbitNode pervasively
-    // (WorkflowSession model reader, MSM SourceTargetFilter, Create-Site/Create-Page wizards, the author
-    // editor). A bare ProxyNode that implemented only javax.jcr.Node therefore threw
-    // "ProxyNode cannot be cast to JackrabbitNode" on those paths — including while an overlay is active
-    // (e.g. rendering a page whose navigation resolves live-copy relationships). Implementing JackrabbitNode
-    // preserves that contract for a Jackrabbit-backed mount. Only rename()/setMixins() are abstract in the
-    // JackrabbitNode API compiled here (2.13.4); the newer runtime interface's other methods
-    // (getNodeOrNull/getPropertyOrNull/getParentOrNull/getEstimatedDescendantNodeCount) are default methods
-    // that operate on `this`, so they route through the proxy/mount automatically. rename()/setMixins() are
-    // write ops delegated to the underlying node when it is itself a JackrabbitNode.
+    // Callers commonly cast nodes of a Jackrabbit/Oak repository to JackrabbitNode, so a proxy that implemented
+    // only javax.jcr.Node would fail with a ClassCastException on those paths whenever a mount is active.
+    // The JackrabbitNode API compiled against here (2.13.4) declares only rename() and setMixins(); newer APIs
+    // add default methods. getNodeOrNull and getPropertyOrNull (above) and getEstimatedDescendantNodeCount
+    // (below) are implemented here so that they reach the wrapped node, where the running API has them; the
+    // inherited defaults would do an exists-then-get pair, or return -1, respectively. getParentOrNull keeps
+    // its default, which calls getParent() on this proxy. rename() and setMixins() are write operations
+    // delegated to the wrapped node when it is itself a JackrabbitNode.
+
+    /**
+     * The wrapped node's {@code JackrabbitNode.getEstimatedDescendantNodeCount} (a method of newer Jackrabbit
+     * APIs), or {@code -1} when the running API or the wrapped node does not have it. The estimate is the one of
+     * the side that serves this node: for a repository node above a mount point it does not cover the mount.
+     */
+    public long getEstimatedDescendantNodeCount() throws RepositoryException {
+        Object count =
+                JackrabbitMethods.onNode(JackrabbitMethods.NODE_GET_ESTIMATED_DESCENDANT_NODE_COUNT, this.delegate);
+        return count instanceof Long ? (Long) count : -1;
+    }
+
     @Override
     public void rename(String newName) throws RepositoryException {
+        // like ProxySession.move: a node cannot be moved across a mount boundary
+        String path = getPath();
+        String newPath = PathUtils.concat(PathUtils.getParentPath(path), newName);
+        if (this.mountSession.isMount(path) != this.mountSession.isMount(newPath)) {
+            throw new IllegalStateException("Rename between jcr and mount not supported");
+        }
         if (this.delegate instanceof JackrabbitNode) {
             ((JackrabbitNode) this.delegate).rename(newName);
         } else {

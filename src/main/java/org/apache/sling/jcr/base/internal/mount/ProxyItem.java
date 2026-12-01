@@ -72,7 +72,14 @@ public class ProxyItem<T extends Item> extends ProxyWrapper<T> implements Item {
             if (ex instanceof AccessDeniedException) {
                 throw (AccessDeniedException) ex;
             }
-            parentPath = PathUtils.getParentPath(this.delegate.getPath());
+            String path = this.delegate.getPath();
+            if (PathUtils.denotesRoot(path)) {
+                // the root has no parent (getParentPath would return the root itself)
+                throw ex instanceof ItemNotFoundException
+                        ? (ItemNotFoundException) ex
+                        : new ItemNotFoundException("The root node has no parent");
+            }
+            parentPath = PathUtils.getParentPath(path);
         }
 
         return this.mountSession.getNode(parentPath);

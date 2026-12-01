@@ -55,16 +55,20 @@ public interface RepositoryMount extends JackrabbitRepository {
     String MOUNT_POINTS_KEY = "org.apache.sling.jcr.base.RepositoryMount.MOUNT_POINTS";
 
     /**
-     * Decides whether a session created by the repository is combined with this mount. It is called once for
-     * every login, and for every service session, while this mount is registered, with the session the
-     * repository has just created.
+     * Decides whether a session created by the repository is combined with this mount. While this mount is
+     * registered, it is asked with the session the repository has just created, before the mount itself is
+     * logged in, on login and when the Sling repository hands out a session (for example a service session).
+     *
+     * <p>It may be called more than once for the same session: a session it declined can be asked again
+     * when the Sling repository hands it out. Sessions derived from a session that is combined with the mount
+     * (for example by {@link Session#impersonate(javax.jcr.Credentials)}) are not asked; they stay combined.
      *
      * <p>Returning {@code false} hands out that session unchanged: it does not see the mount and does not
-     * go through the proxy layer for its whole lifetime. Sessions derived from a session that is combined
-     * with the mount (for example by {@link Session#impersonate(javax.jcr.Credentials)}) stay combined.
+     * go through the proxy layer for its whole lifetime.
      *
-     * <p>Implementations must be fast and must not throw; a {@code RuntimeException} is treated as
-     * {@code false}. The default applies the mount to every session.
+     * <p>Implementations must be idempotent (the same answer for the same session), thread-safe and fast,
+     * and must not throw: a {@code RuntimeException} is treated as {@code false}. The default applies the
+     * mount to every session.
      *
      * @param session the session just created by the underlying repository
      * @return {@code true} to combine the session with this mount
