@@ -18,6 +18,7 @@
  */
 package org.apache.sling.jcr.base.internal.mount;
 
+import javax.jcr.AccessDeniedException;
 import javax.jcr.LoginException;
 import javax.jcr.Node;
 import javax.jcr.Property;
@@ -37,8 +38,11 @@ import org.apache.jackrabbit.api.JackrabbitRepository;
 import org.apache.sling.jcr.base.spi.RepositoryMount;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.InOrder;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -225,5 +229,24 @@ public class MountProxyFailuresTest {
             count++;
         }
         return count;
+    }
+
+    @Test
+    public void theMountSavesFirstAndCanRefuseASaveBeforeTheMainSessionCommits() throws RepositoryException {
+        Session jcr = mock(Session.class);
+        Session mount = mock(Session.class);
+        ProxySession<Session> session = new ProxySession<>(null, jcr, mount, Collections.singleton("/mount"));
+
+        session.save();
+        InOrder order = inOrder(mount, jcr);
+        order.verify(mount).save();
+        order.verify(jcr).save();
+
+        Session refusing = mock(Session.class);
+        doThrow(new AccessDeniedException("refused")).when(refusing).save();
+        Session jcr2 = mock(Session.class);
+        ProxySession<Session> refused = new ProxySession<>(null, jcr2, refusing, Collections.singleton("/mount"));
+        Assert.assertThrows(AccessDeniedException.class, refused::save);
+        verify(jcr2, never()).save();
     }
 }

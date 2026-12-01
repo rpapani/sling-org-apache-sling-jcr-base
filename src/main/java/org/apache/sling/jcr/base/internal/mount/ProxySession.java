@@ -442,9 +442,12 @@ public class ProxySession<T extends Session> implements Session {
             sync = null;
         }
 
-        this.jcr.save();
-
+        // The mount saves first, so a mount can refuse a save (by throwing) before anything reaches the main
+        // repository. A mount that layers a read-only view over the main session relies on this; for a mount
+        // with its own store the order makes no difference, as two stores never commit together.
         this.mount.save();
+
+        this.jcr.save();
     }
 
     @Override
