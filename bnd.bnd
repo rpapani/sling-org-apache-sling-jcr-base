@@ -1,3 +1,7 @@
 Bundle-Category: sling,jcr,jackrabbit
 Provide-Capability: osgi.service;objectClass:List<String>="javax.jcr.Repository,org.apache.sling.jcr.api.SlingRepository"
-Import-Package:  org.apache.jackrabbit.rmi.*;resolution:=optional, *
+# The bundle uses only the slf4j 1.x API (Logger, LoggerFactory), which slf4j 2 keeps: accept both, as
+# the bundle did before it was built against slf4j 2.
+Import-Package:  org.apache.jackrabbit.rmi.*;resolution:=optional, \
+  org.slf4j;version="[1.7,3)", \
+  *
