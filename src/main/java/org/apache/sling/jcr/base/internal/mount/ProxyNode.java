@@ -194,6 +194,9 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
 
     @Override
     public Node getNode(String relPath) throws PathNotFoundException, RepositoryException {
+        if (resolvesLocally(relPath)) {
+            return this.mountSession.wrap(this.delegate.getNode(relPath));
+        }
         return this.mountSession.getNode(concat(getPath(), relPath));
     }
 
@@ -214,7 +217,9 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
 
     @Override
     public Property getProperty(String relPath) throws PathNotFoundException, RepositoryException {
-        // like getNode and hasProperty: the path may lead into or out of a mount point
+        if (resolvesLocally(relPath)) {
+            return this.mountSession.wrap(this.delegate.getProperty(relPath));
+        }
         return this.mountSession.getProperty(concat(getPath(), relPath));
     }
 
@@ -275,12 +280,84 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
 
     @Override
     public boolean hasNode(String relPath) throws RepositoryException {
+        if (resolvesLocally(relPath)) {
+            return this.delegate.hasNode(relPath);
+        }
         return this.mountSession.nodeExists(concat(getPath(), relPath));
     }
 
     @Override
     public boolean hasProperty(String relPath) throws RepositoryException {
+        if (resolvesLocally(relPath)) {
+            return this.delegate.hasProperty(relPath);
+        }
         return this.mountSession.propertyExists(concat(getPath(), relPath));
+    }
+
+    /**
+     * Whether {@code relPath} can be resolved against the wrapped node itself rather than through an absolute
+     * path lookup from the root: it must be a plain descendant path, and its target must be served by the same
+     * side (mount or repository) that served this node, which is exactly where the absolute lookup would go.
+     * A relative lookup lets the underlying repository resolve one step from a node it already holds; the
+     * absolute lookup re-resolves every segment from the root on each call.
+     */
+    private boolean resolvesLocally(String relPath) throws RepositoryException {
+        if (!isPlainDescendantPath(relPath)) {
+            return false;
+        }
+        if (this.mountSession.isFromMount(this.delegate)) {
+            // descendants of a node inside a mount point are inside it too
+            return this.mountSession.isMount(getPath());
+        }
+        // a repository node; the repository serves the target unless it lies in a mount point
+        return !this.mountSession.isMount(concat(getPath(), relPath));
+    }
+
+    /**
+     * Single lookup on the wrapped node when it serves {@code relPath}; otherwise (a path that crosses a mount
+     * boundary or is not a plain descendant path) the same resolution as {@link #hasNode} and {@link #getNode}.
+     */
+    @Override
+    public JackrabbitNode getNodeOrNull(String relPath) throws RepositoryException {
+        if (resolvesLocally(relPath) && this.delegate instanceof JackrabbitNode) {
+            Node node = ((JackrabbitNode) this.delegate).getNodeOrNull(relPath);
+            return node == null ? null : (JackrabbitNode) this.mountSession.wrap(node);
+        }
+        return hasNode(relPath) ? (JackrabbitNode) getNode(relPath) : null;
+    }
+
+    /** As {@link #getNodeOrNull(String)}, for a property. */
+    @Override
+    public Property getPropertyOrNull(String relPath) throws RepositoryException {
+        if (resolvesLocally(relPath) && this.delegate instanceof JackrabbitNode) {
+            Property property = ((JackrabbitNode) this.delegate).getPropertyOrNull(relPath);
+            return property == null ? null : this.mountSession.wrap(property);
+        }
+        return hasProperty(relPath) ? getProperty(relPath) : null;
+    }
+
+    private static boolean isPlainDescendantPath(String relPath) {
+        if (relPath == null || relPath.isEmpty() || relPath.charAt(0) == '/') {
+            return false;
+        }
+        if (relPath.indexOf('[') >= 0 || relPath.indexOf('{') >= 0) {
+            return false;
+        }
+        int start = 0;
+        while (start <= relPath.length()) {
+            int end = relPath.indexOf('/', start);
+            if (end < 0) {
+                end = relPath.length();
+            }
+            int len = end - start;
+            if (len == 0
+                    || (len == 1 && relPath.charAt(start) == '.')
+                    || (len == 2 && relPath.charAt(start) == '.' && relPath.charAt(start + 1) == '.')) {
+                return false;
+            }
+            start = end + 1;
+        }
+        return true;
     }
 
     @Override
@@ -493,9 +570,10 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
     // --- org.apache.jackrabbit.api.JackrabbitNode ---------------------------------------------------------
     // Callers commonly cast nodes of a Jackrabbit/Oak repository to JackrabbitNode, so a proxy that implemented
     // only javax.jcr.Node would fail with a ClassCastException on those paths whenever a mount is active.
-    // getNodeOrNull, getPropertyOrNull and getParentOrNull keep their defaults, which resolve through this proxy;
-    // getEstimatedDescendantNodeCount (below) reaches the wrapped node, where the default would return -1.
-    // rename() and setMixins() are write operations delegated to the wrapped node when it is itself a JackrabbitNode.
+    // getNodeOrNull and getPropertyOrNull (above) and getEstimatedDescendantNodeCount (below) reach the wrapped
+    // node; the interface defaults would do an exists-then-get pair, or return -1, respectively. getParentOrNull
+    // keeps its default, which calls getParent() on this proxy. rename() and setMixins() are write operations
+    // delegated to the wrapped node when it is itself a JackrabbitNode.
 
     /**
      * The wrapped node's estimate, or {@code -1} (unknown) when it is not a {@code JackrabbitNode}. The estimate

@@ -18,6 +18,7 @@
  */
 package org.apache.sling.jcr.base;
 
+import javax.jcr.Item;
 import javax.jcr.ItemNotFoundException;
 import javax.jcr.Node;
 import javax.jcr.Repository;
@@ -29,6 +30,7 @@ import java.util.Dictionary;
 import java.util.Properties;
 
 import org.apache.jackrabbit.api.JackrabbitNode;
+import org.apache.sling.jcr.base.internal.mount.ProxyNode;
 import org.apache.sling.jcr.base.internal.mount.ProxySession;
 import org.apache.sling.jcr.base.spi.RepositoryMount;
 import org.apache.sling.testing.mock.jcr.MockJcr;
@@ -80,6 +82,58 @@ public class ProxyNavigationTest {
     }
 
     @Test
+    public void relativeNavigationMatchesAbsoluteLookups() throws RepositoryException {
+        Session session = loginWithMount();
+
+        for (String top : new String[] {"/root", "/mount"}) {
+            Node start = session.getNode(top);
+            Node b = start.getNode("a").getNode("b");
+            Assert.assertEquals(top + "/a/b", b.getPath());
+            Assert.assertEquals(
+                    session.getProperty(top + "/a/b/p").getString(),
+                    b.getProperty("p").getString());
+            Assert.assertTrue(start.hasNode("a/b"));
+            Assert.assertTrue(start.hasProperty("a/b/p"));
+            Assert.assertFalse(start.hasNode("a/missing"));
+            Assert.assertEquals(top + "/a/b", start.getNode("a/b").getPath());
+            Assert.assertEquals(top + "/a", b.getParent().getPath());
+            Assert.assertEquals(top, b.getParent().getParent().getPath());
+            boolean repositorySide = top.equals("/root");
+            Assert.assertEquals(repositorySide, servedByRepository(session, b));
+            Assert.assertEquals(repositorySide, servedByRepository(session, b.getParent()));
+            Assert.assertEquals(
+                    repositorySide, servedByRepository(session, b.getParent().getParent()));
+            ProxyNode proxy = (ProxyNode) start;
+            Assert.assertEquals(top + "/a/b", ((Node) proxy.getNodeOrNull("a/b")).getPath());
+            Assert.assertNull(proxy.getNodeOrNull("a/missing"));
+            Assert.assertEquals(
+                    session.getProperty(top + "/a/b/p").getString(),
+                    proxy.getPropertyOrNull("a/b/p").getString());
+            Assert.assertNull(proxy.getPropertyOrNull("a/b/missing"));
+            // paths that are not plain descendant paths go through the session
+            Assert.assertEquals(top, b.getNode("../..").getPath());
+            Assert.assertTrue(b.hasNode(".."));
+        }
+
+        // crossing into the mount from the repository side still lands in the mount
+        Node rootNode = session.getRootNode();
+        Assert.assertEquals(
+                "mount-b", rootNode.getNode("mount/a/b").getProperty("p").getString());
+        Assert.assertFalse(servedByRepository(session, rootNode.getNode("mount/a/b")));
+        Assert.assertFalse(rootNode.hasNode("mount/a/b/c"));
+        Assert.assertEquals(
+                "mount-b",
+                ((ProxyNode) rootNode).getPropertyOrNull("mount/a/b/p").getString());
+        Assert.assertNull(((ProxyNode) rootNode).getPropertyOrNull("mount/a/b/missing"));
+        // and leaving the mount upwards lands back in the repository
+        Node mountParent = session.getNode("/mount").getParent();
+        Assert.assertEquals("/", mountParent.getPath());
+        Assert.assertTrue(servedByRepository(session, mountParent));
+        Assert.assertTrue(mountParent.hasNode("root"));
+        session.logout();
+    }
+
+    @Test
     public void aRelativePropertyPathIntoAMountIsReadFromTheMount() throws RepositoryException {
         Session session = loginWithMount();
         Node rootNode = session.getRootNode();
@@ -112,5 +166,11 @@ public class ProxyNavigationTest {
         }
         Assert.assertEquals(3, steps);
         session.logout();
+    }
+
+    /** Whether {@code item}, read through the proxy {@code session}, was served by the repository (not the mount). */
+    private static boolean servedByRepository(Session session, Item item) throws RepositoryException {
+        ProxySession<?> proxy = (ProxySession<?>) session;
+        return proxy.unwrap(item).getSession() == proxy.jcr;
     }
 }

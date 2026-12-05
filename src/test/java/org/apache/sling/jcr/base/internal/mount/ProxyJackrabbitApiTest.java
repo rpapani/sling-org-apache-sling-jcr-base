@@ -19,6 +19,7 @@
 package org.apache.sling.jcr.base.internal.mount;
 
 import javax.jcr.Node;
+import javax.jcr.Property;
 import javax.jcr.RepositoryException;
 import javax.jcr.Session;
 import javax.jcr.UnsupportedRepositoryOperationException;
@@ -132,6 +133,66 @@ public class ProxyJackrabbitApiTest {
         Node plain = mock(Node.class);
         Assert.assertThrows(
                 UnsupportedRepositoryOperationException.class, () -> new ProxyNode(session, plain).setMixins(mixins));
+    }
+
+    @Test
+    public void sessionOrNullLookupsTakeOneCallOnTheServingSession() throws RepositoryException {
+        JackrabbitSession jcr = mock(JackrabbitSession.class);
+        JackrabbitSession mount = mock(JackrabbitSession.class);
+        ProxyJackrabbitSession session = new ProxyJackrabbitSession(null, jcr, mount, Collections.singleton("/mount"));
+
+        Node repositoryNode = node("/a");
+        when(jcr.getNodeOrNull("/a")).thenReturn(repositoryNode);
+        Node found = session.getNodeOrNull("/a");
+        Assert.assertTrue(found instanceof ProxyNode);
+        Assert.assertEquals("/a", found.getPath());
+        Assert.assertNull(session.getNodeOrNull("/mount/missing"));
+        verify(jcr).getNodeOrNull("/a");
+        verify(mount).getNodeOrNull("/mount/missing");
+
+        Property property = mock(Property.class);
+        when(mount.getPropertyOrNull("/mount/p")).thenReturn(property);
+        Assert.assertTrue(session.getPropertyOrNull("/mount/p") instanceof ProxyProperty);
+        Assert.assertNull(session.getItemOrNull("/b"));
+        verify(jcr).getItemOrNull("/b");
+
+        // one lookup each: no exists-then-get pair
+        verify(jcr, never()).nodeExists(any());
+        verify(jcr, never()).itemExists(any());
+        verify(mount, never()).propertyExists(any());
+    }
+
+    @Test
+    public void aMountWithoutTheJackrabbitApiFallsBackToExistsThenGet() throws RepositoryException {
+        JackrabbitSession jcr = mock(JackrabbitSession.class);
+        Session mount = mock(Session.class);
+        ProxyJackrabbitSession session = new ProxyJackrabbitSession(null, jcr, mount, Collections.singleton("/mount"));
+        when(mount.nodeExists("/mount/a")).thenReturn(true);
+        Node mountNode = node("/mount/a");
+        when(mount.getNode("/mount/a")).thenReturn(mountNode);
+
+        Assert.assertEquals("/mount/a", session.getNodeOrNull("/mount/a").getPath());
+        Assert.assertNull(session.getNodeOrNull("/mount/b"));
+    }
+
+    @Test
+    public void nodeOrNullLookupsTakeOneCallOnTheWrappedNode() throws RepositoryException {
+        ProxySession<Session> session =
+                new ProxySession<>(null, mock(Session.class), mock(Session.class), Collections.singleton("/mount"));
+        Node repositoryNode = node("/a");
+        JackrabbitNode jackrabbitNode = (JackrabbitNode) repositoryNode;
+        Node child = node("/a/b");
+        when(jackrabbitNode.getNodeOrNull("b")).thenReturn((JackrabbitNode) child);
+        Property property = mock(Property.class);
+        when(jackrabbitNode.getPropertyOrNull("b/p")).thenReturn(property);
+
+        ProxyNode proxy = new ProxyNode(session, repositoryNode);
+        Assert.assertEquals("/a/b", proxy.getNodeOrNull("b").getPath());
+        Assert.assertTrue(proxy.getPropertyOrNull("b/p") instanceof ProxyProperty);
+        Assert.assertNull(proxy.getNodeOrNull("missing"));
+        // one lookup each: no has-then-get pair
+        verify(repositoryNode, never()).hasNode(any());
+        verify(repositoryNode, never()).hasProperty(any());
     }
 
     /** A node of a Jackrabbit repository at {@code path}. */

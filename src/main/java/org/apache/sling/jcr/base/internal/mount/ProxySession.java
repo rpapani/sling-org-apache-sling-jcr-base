@@ -82,9 +82,17 @@ public class ProxySession<T extends Session> implements Session {
     }
 
     boolean isMount(String path) {
-        return path != null
-                && (mountPoints.contains(path)
-                        || mountPoints.stream().anyMatch(mountPoint -> path.startsWith(mountPoint + "/")));
+        if (path == null) {
+            return false;
+        }
+        // called for every proxied lookup: a plain loop, no stream or string concatenation
+        for (String mountPoint : mountPoints) {
+            if (path.startsWith(mountPoint)
+                    && (path.length() == mountPoint.length() || path.charAt(mountPoint.length()) == '/')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

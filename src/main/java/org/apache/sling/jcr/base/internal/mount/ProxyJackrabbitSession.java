@@ -65,29 +65,32 @@ public class ProxyJackrabbitSession extends ProxySession<JackrabbitSession> impl
 
     @Override
     public Item getItemOrNull(String absPath) throws RepositoryException {
-        if (super.itemExists(absPath)) {
-            return super.getItem(absPath);
-        } else {
-            return null;
+        JackrabbitSession side = jackrabbitSide(absPath);
+        if (side == null) {
+            return super.itemExists(absPath) ? super.getItem(absPath) : null;
         }
+        Item item = side.getItemOrNull(absPath);
+        return item == null ? null : wrap(item);
     }
 
     @Override
     public Property getPropertyOrNull(String absPath) throws RepositoryException {
-        if (super.propertyExists(absPath)) {
-            return super.getProperty(absPath);
-        } else {
-            return null;
+        JackrabbitSession side = jackrabbitSide(absPath);
+        if (side == null) {
+            return super.propertyExists(absPath) ? super.getProperty(absPath) : null;
         }
+        Property property = side.getPropertyOrNull(absPath);
+        return property == null ? null : wrap(property);
     }
 
     @Override
     public Node getNodeOrNull(String absPath) throws RepositoryException {
-        if (super.nodeExists(absPath)) {
-            return super.getNode(absPath);
-        } else {
-            return null;
+        JackrabbitSession side = jackrabbitSide(absPath);
+        if (side == null) {
+            return super.nodeExists(absPath) ? super.getNode(absPath) : null;
         }
+        Node node = side.getNodeOrNull(absPath);
+        return node == null ? null : wrap(node);
     }
 
     /**
@@ -104,6 +107,17 @@ public class ProxyJackrabbitSession extends ProxySession<JackrabbitSession> impl
     public String getExpandedPath(Item item) throws RepositoryException {
         Item served = unwrap(item);
         return servingSession(served).getExpandedPath(served);
+    }
+
+    /**
+     * The session that serves {@code absPath} (the mount inside a mount point, else the repository), or
+     * {@code null} when that is a mount session without the Jackrabbit API.
+     */
+    private JackrabbitSession jackrabbitSide(String absPath) {
+        if (!isMount(absPath)) {
+            return this.jcr;
+        }
+        return this.mount instanceof JackrabbitSession ? (JackrabbitSession) this.mount : null;
     }
 
     /** The session {@code item} came from, which must have the Jackrabbit API. */
