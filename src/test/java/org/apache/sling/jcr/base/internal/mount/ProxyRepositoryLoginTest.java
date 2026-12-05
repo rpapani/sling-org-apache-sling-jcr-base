@@ -25,6 +25,8 @@ import javax.jcr.Session;
 import javax.jcr.Workspace;
 
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.jackrabbit.api.JackrabbitRepository;
 import org.apache.sling.jcr.base.spi.RepositoryMount;
@@ -77,6 +79,30 @@ public class ProxyRepositoryLoginTest {
                 new ProxyRepository<>(mock(Repository.class), mount, Collections.singleton("/mount"));
         Assert.assertThrows(LoginException.class, () -> repository.wrap(session));
         verify(session).logout();
+    }
+
+    @Test
+    public void theMountGetsTheParentSessionUnderTheDocumentedKey() throws RepositoryException {
+        AtomicReference<Map<String, Object>> received = new AtomicReference<>();
+        RepositoryMount mount = mock(RepositoryMount.class);
+        when(mount.login(any(), any(), any())).thenAnswer(invocation -> {
+            received.set(invocation.getArgument(2));
+            return mock(Session.class);
+        });
+
+        // JackrabbitRepository.login(Credentials, String, Map)
+        Session jcrSession = mock(Session.class);
+        JackrabbitRepository jackrabbit = mock(JackrabbitRepository.class);
+        when(jackrabbit.login(null, null, null)).thenReturn(jcrSession);
+        new ProxyJackrabbitRepository(jackrabbit, mount, Collections.singleton("/mount")).login(null, null, null);
+        Assert.assertSame(jcrSession, received.get().get(RepositoryMount.PARENT_SESSION_KEY));
+
+        // Repository.login(Credentials, String)
+        Session plainSession = mock(Session.class);
+        Repository plain = mock(Repository.class);
+        when(plain.login(null, null)).thenReturn(plainSession);
+        new ProxyRepository<>(plain, mount, Collections.singleton("/mount")).login();
+        Assert.assertSame(plainSession, received.get().get(RepositoryMount.PARENT_SESSION_KEY));
     }
 
     private static RepositoryMount failingMount() throws RepositoryException {
