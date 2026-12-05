@@ -81,18 +81,22 @@ public class ProxyRepository<T extends Repository> implements Repository {
     public Session login(Credentials credentials, String workspaceName)
             throws LoginException, NoSuchWorkspaceException, RepositoryException {
         Session jcrSession = jcr.login(credentials, workspaceName);
-
-        Session mountSession;
-        if (mount instanceof JackrabbitRepository) {
-            Map<String, Object> attributes = new HashMap<>();
-            attributes.put(RepositoryMount.PARENT_SESSION_KEY, jcrSession);
-            mountSession = ((JackrabbitRepository) mount).login(credentials, workspaceName, attributes);
-        } else {
-            mountSession = mount.login(credentials, workspaceName);
+        try {
+            Session mountSession;
+            if (mount instanceof JackrabbitRepository) {
+                Map<String, Object> attributes = new HashMap<>();
+                attributes.put(RepositoryMount.PARENT_SESSION_KEY, jcrSession);
+                mountSession = ((JackrabbitRepository) mount).login(credentials, workspaceName, attributes);
+            } else {
+                mountSession = mount.login(credentials, workspaceName);
+            }
+            return jcrSession instanceof JackrabbitSession
+                    ? new ProxyJackrabbitSession(this, (JackrabbitSession) jcrSession, mountSession, this.mountPoints)
+                    : new ProxySession<>(this, jcrSession, mountSession, this.mountPoints);
+        } catch (RepositoryException | RuntimeException | Error e) {
+            logout(jcrSession, e);
+            throw e;
         }
-        return jcrSession instanceof JackrabbitSession
-                ? new ProxyJackrabbitSession(this, (JackrabbitSession) jcrSession, mountSession, this.mountPoints)
-                : new ProxySession<>(this, jcrSession, mountSession, this.mountPoints);
     }
 
     @Override
@@ -114,18 +118,32 @@ public class ProxyRepository<T extends Repository> implements Repository {
         if (session instanceof ProxySession) {
             return session;
         }
+        // the caller hands the session over: it is logged out if it cannot be returned
+        try {
+            Map<String, Object> attributes = new HashMap<>();
+            attributes.put(RepositoryMount.PARENT_SESSION_KEY, session);
+            Session mountSession = ((JackrabbitRepository) mount)
+                    .login(
+                            new SimpleCredentials(session.getUserID(), new char[0]),
+                            session.getWorkspace().getName(),
+                            attributes);
 
-        Map<String, Object> attributes = new HashMap<>();
-        attributes.put(RepositoryMount.PARENT_SESSION_KEY, session);
-        Session mountSession = ((JackrabbitRepository) mount)
-                .login(
-                        new SimpleCredentials(session.getUserID(), new char[0]),
-                        session.getWorkspace().getName(),
-                        attributes);
+            return session instanceof JackrabbitSession
+                    ? new ProxyJackrabbitSession(this, (JackrabbitSession) session, mountSession, this.mountPoints)
+                    : new ProxySession<>(this, session, mountSession, this.mountPoints);
+        } catch (RepositoryException | RuntimeException | Error e) {
+            logout(session, e);
+            throw e;
+        }
+    }
 
-        return session instanceof JackrabbitSession
-                ? new ProxyJackrabbitSession(this, (JackrabbitSession) session, mountSession, this.mountPoints)
-                : new ProxySession<>(this, session, mountSession, this.mountPoints);
+    /** Logs out {@code session}, which is not handed out because of {@code failure}. */
+    static void logout(Session session, Throwable failure) {
+        try {
+            session.logout();
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
     }
 
     Session impersonate(Credentials credentials, Session jcr, Session mount) throws RepositoryException {

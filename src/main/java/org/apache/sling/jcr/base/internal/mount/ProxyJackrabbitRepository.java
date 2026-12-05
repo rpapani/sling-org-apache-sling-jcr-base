@@ -40,17 +40,21 @@ public class ProxyJackrabbitRepository extends ProxyRepository<JackrabbitReposit
     public Session login(Credentials credentials, String workspaceName, Map<String, Object> attributes)
             throws LoginException, NoSuchWorkspaceException, RepositoryException {
         Session jcrSession = jcr.login(credentials, workspaceName, attributes);
+        try {
+            if (attributes == null) {
+                attributes = new HashMap<>();
+            }
+            attributes.put(ProxyRepository.class.getPackage().getName() + ".PARENT_SESSION", jcrSession);
 
-        if (attributes == null) {
-            attributes = new HashMap<>();
+            Session mountSession = mount.login(credentials, workspaceName, attributes);
+
+            return jcrSession instanceof JackrabbitSession
+                    ? new ProxyJackrabbitSession(this, (JackrabbitSession) jcrSession, mountSession, this.mountPoints)
+                    : new ProxySession<>(this, jcrSession, mountSession, this.mountPoints);
+        } catch (RepositoryException | RuntimeException | Error e) {
+            logout(jcrSession, e);
+            throw e;
         }
-        attributes.put(ProxyRepository.class.getPackage().getName() + ".PARENT_SESSION", jcrSession);
-
-        Session mountSession = mount.login(credentials, workspaceName, attributes);
-
-        return jcrSession instanceof JackrabbitSession
-                ? new ProxyJackrabbitSession(this, (JackrabbitSession) jcrSession, mountSession, this.mountPoints)
-                : new ProxySession<>(this, jcrSession, mountSession, this.mountPoints);
     }
 
     @Override
