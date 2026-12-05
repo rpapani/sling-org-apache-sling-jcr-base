@@ -94,9 +94,11 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <!-- the Jackrabbit API of Oak 2.4 (AEM 6.6): the proxies implement JackrabbitSession and JackrabbitNode
+                 and must provide every method the running API declares, so they compile against it -->
             <groupId>org.apache.jackrabbit</groupId>
-            <artifactId>jackrabbit-api</artifactId>
-            <version>2.13.4</version>
+            <artifactId>oak-jackrabbit-api</artifactId>
+            <version>2.4.0</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

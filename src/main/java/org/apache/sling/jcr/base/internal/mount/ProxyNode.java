@@ -314,29 +314,24 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
     }
 
     /**
-     * Single lookup for {@code JackrabbitNode.getNodeOrNull} (a default method of newer Jackrabbit APIs that
-     * would otherwise call {@link #hasNode} and then {@link #getNode}).
+     * Single lookup on the wrapped node when it serves {@code relPath}; otherwise (a path that crosses a mount
+     * boundary or is not a plain descendant path) the same resolution as {@link #hasNode} and {@link #getNode}.
      */
+    @Override
     public JackrabbitNode getNodeOrNull(String relPath) throws RepositoryException {
-        if (resolvesLocally(relPath)) {
-            Object node = JackrabbitMethods.onNode(JackrabbitMethods.NODE_GET_NODE_OR_NULL, this.delegate, relPath);
-            if (node != JackrabbitMethods.UNAVAILABLE) {
-                return node == null ? null : (JackrabbitNode) this.mountSession.wrap((Node) node);
-            }
+        if (resolvesLocally(relPath) && this.delegate instanceof JackrabbitNode) {
+            Node node = ((JackrabbitNode) this.delegate).getNodeOrNull(relPath);
+            return node == null ? null : (JackrabbitNode) this.mountSession.wrap(node);
         }
         return hasNode(relPath) ? (JackrabbitNode) getNode(relPath) : null;
     }
 
-    /**
-     * Single lookup for {@code JackrabbitNode.getPropertyOrNull}, see {@link #getNodeOrNull(String)}.
-     */
+    /** As {@link #getNodeOrNull(String)}, for a property. */
+    @Override
     public Property getPropertyOrNull(String relPath) throws RepositoryException {
-        if (resolvesLocally(relPath)) {
-            Object property =
-                    JackrabbitMethods.onNode(JackrabbitMethods.NODE_GET_PROPERTY_OR_NULL, this.delegate, relPath);
-            if (property != JackrabbitMethods.UNAVAILABLE) {
-                return property == null ? null : this.mountSession.wrap((Property) property);
-            }
+        if (resolvesLocally(relPath) && this.delegate instanceof JackrabbitNode) {
+            Property property = ((JackrabbitNode) this.delegate).getPropertyOrNull(relPath);
+            return property == null ? null : this.mountSession.wrap(property);
         }
         return hasProperty(relPath) ? getProperty(relPath) : null;
     }
@@ -575,22 +570,21 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
     // --- org.apache.jackrabbit.api.JackrabbitNode ---------------------------------------------------------
     // Callers commonly cast nodes of a Jackrabbit/Oak repository to JackrabbitNode, so a proxy that implemented
     // only javax.jcr.Node would fail with a ClassCastException on those paths whenever a mount is active.
-    // The JackrabbitNode API compiled against here (2.13.4) declares only rename() and setMixins(); newer APIs
-    // add default methods. getNodeOrNull and getPropertyOrNull (above) and getEstimatedDescendantNodeCount
-    // (below) are implemented here so that they reach the wrapped node, where the running API has them; the
-    // inherited defaults would do an exists-then-get pair, or return -1, respectively. getParentOrNull keeps
-    // its default, which calls getParent() on this proxy. rename() and setMixins() are write operations
+    // getNodeOrNull and getPropertyOrNull (above) and getEstimatedDescendantNodeCount (below) reach the wrapped
+    // node; the interface defaults would do an exists-then-get pair, or return -1, respectively. getParentOrNull
+    // keeps its default, which calls getParent() on this proxy. rename() and setMixins() are write operations
     // delegated to the wrapped node when it is itself a JackrabbitNode.
 
     /**
-     * The wrapped node's {@code JackrabbitNode.getEstimatedDescendantNodeCount} (a method of newer Jackrabbit
-     * APIs), or {@code -1} when the running API or the wrapped node does not have it. The estimate is the one of
-     * the side that serves this node: for a repository node above a mount point it does not cover the mount.
+     * The wrapped node's estimate, or {@code -1} (unknown) when it is not a {@code JackrabbitNode}. The estimate
+     * is the one of the side that serves this node: for a repository node above a mount point it does not cover
+     * the mount.
      */
+    @Override
     public long getEstimatedDescendantNodeCount() throws RepositoryException {
-        Object count =
-                JackrabbitMethods.onNode(JackrabbitMethods.NODE_GET_ESTIMATED_DESCENDANT_NODE_COUNT, this.delegate);
-        return count instanceof Long ? (Long) count : -1;
+        return this.delegate instanceof JackrabbitNode
+                ? ((JackrabbitNode) this.delegate).getEstimatedDescendantNodeCount()
+                : -1;
     }
 
     @Override

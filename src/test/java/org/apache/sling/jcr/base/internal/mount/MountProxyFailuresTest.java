@@ -25,16 +25,17 @@ import javax.jcr.Property;
 import javax.jcr.Repository;
 import javax.jcr.RepositoryException;
 import javax.jcr.Session;
+import javax.jcr.UnsupportedRepositoryOperationException;
 import javax.jcr.Workspace;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
-import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
 import org.apache.jackrabbit.api.JackrabbitNode;
 import org.apache.jackrabbit.api.JackrabbitRepository;
+import org.apache.jackrabbit.api.JackrabbitSession;
 import org.apache.sling.jcr.base.spi.RepositoryMount;
 import org.junit.Assert;
 import org.junit.Test;
@@ -45,67 +46,114 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 /**
- * Failure paths of the mount proxies: targets compiled against an older Jackrabbit API, renames across a mount
+ * Edge paths of the mount proxies: Jackrabbit API calls forwarded to the serving side, renames across a mount
  * boundary, and mounts that fail while a session is being combined with them.
  */
 public class MountProxyFailuresTest {
 
-    /** Methods of newer Jackrabbit APIs, as the running API declares them. */
-    public interface NewerJackrabbitNode extends Node, JackrabbitNode {
-        Property getPropertyOrNull(String relPath) throws RepositoryException;
-
-        long getEstimatedDescendantNodeCount() throws RepositoryException;
-    }
-
     @Test
-    public void aTargetCompiledAgainstAnOlderApiIsTreatedAsLackingTheMethod() throws RepositoryException {
-        MethodHandle getPropertyOrNull =
-                JackrabbitMethods.find(NewerJackrabbitNode.class, "getPropertyOrNull", Property.class);
-        Assert.assertNotNull(getPropertyOrNull);
+    public void sessionOrNullLookupsTakeOneCallOnTheServingSession() throws RepositoryException {
+        JackrabbitSession jcr = mock(JackrabbitSession.class);
+        JackrabbitSession mount = mock(JackrabbitSession.class);
+        ProxyJackrabbitSession session = new ProxyJackrabbitSession(null, jcr, mount, Collections.singleton("/mount"));
 
-        // what the JVM throws when the target's class has no implementation of the interface method
-        NewerJackrabbitNode old = mock(NewerJackrabbitNode.class);
-        when(old.getPropertyOrNull("p")).thenThrow(new AbstractMethodError("getPropertyOrNull"));
-        Assert.assertSame(JackrabbitMethods.UNAVAILABLE, JackrabbitMethods.onNode(getPropertyOrNull, old, "p"));
-        Assert.assertSame(JackrabbitMethods.UNAVAILABLE, JackrabbitMethods.onNode(getPropertyOrNull, old, "p"));
-        // remembered for the class: the error is provoked once only
-        verify(old, times(1)).getPropertyOrNull("p");
+        Node repositoryNode = node("/a");
+        when(jcr.getNodeOrNull("/a")).thenReturn(repositoryNode);
+        Node found = session.getNodeOrNull("/a");
+        Assert.assertTrue(found instanceof ProxyNode);
+        Assert.assertEquals("/a", found.getPath());
+        Assert.assertNull(session.getNodeOrNull("/mount/missing"));
+        verify(jcr).getNodeOrNull("/a");
+        verify(mount).getNodeOrNull("/mount/missing");
 
-        // a target of another class is still called, and its other failures still propagate
-        NewerJackrabbitNode current =
-                mock(NewerJackrabbitNode.class, withSettings().extraInterfaces(Runnable.class));
-        Assert.assertNotSame(old.getClass(), current.getClass());
         Property property = mock(Property.class);
-        when(current.getPropertyOrNull("p")).thenReturn(property);
-        when(current.getPropertyOrNull("broken")).thenThrow(new RepositoryException("broken"));
-        Assert.assertSame(property, JackrabbitMethods.onNode(getPropertyOrNull, current, "p"));
-        Assert.assertThrows(
-                RepositoryException.class, () -> JackrabbitMethods.onNode(getPropertyOrNull, current, "broken"));
+        when(mount.getPropertyOrNull("/mount/p")).thenReturn(property);
+        Assert.assertTrue(session.getPropertyOrNull("/mount/p") instanceof ProxyProperty);
+        Assert.assertNull(session.getItemOrNull("/b"));
+        verify(jcr).getItemOrNull("/b");
+
+        // one lookup each: no exists-then-get pair
+        verify(jcr, never()).nodeExists(any());
+        verify(jcr, never()).itemExists(any());
+        verify(mount, never()).propertyExists(any());
     }
 
     @Test
-    public void aNoArgumentMethodIsForwardedWhereAvailable() throws RepositoryException {
-        MethodHandle count =
-                JackrabbitMethods.findNoArg(NewerJackrabbitNode.class, "getEstimatedDescendantNodeCount", long.class);
-        Assert.assertNotNull(count);
-        Assert.assertNull(JackrabbitMethods.findNoArg(JackrabbitNode.class, "noSuchMethod", long.class));
+    public void aMountWithoutTheJackrabbitApiFallsBackToExistsThenGet() throws RepositoryException {
+        JackrabbitSession jcr = mock(JackrabbitSession.class);
+        Session mount = mock(Session.class);
+        ProxyJackrabbitSession session = new ProxyJackrabbitSession(null, jcr, mount, Collections.singleton("/mount"));
+        when(mount.nodeExists("/mount/a")).thenReturn(true);
+        Node mountNode = node("/mount/a");
+        when(mount.getNode("/mount/a")).thenReturn(mountNode);
 
-        NewerJackrabbitNode node =
-                mock(NewerJackrabbitNode.class, withSettings().extraInterfaces(Cloneable.class));
-        when(node.getEstimatedDescendantNodeCount()).thenReturn(42L);
-        Assert.assertEquals(42L, JackrabbitMethods.onNode(count, node));
-        Assert.assertSame(JackrabbitMethods.UNAVAILABLE, JackrabbitMethods.onNode(null, node));
-        Assert.assertSame(JackrabbitMethods.UNAVAILABLE, JackrabbitMethods.onNode(count, new Object()));
+        Assert.assertEquals("/mount/a", session.getNodeOrNull("/mount/a").getPath());
+        Assert.assertNull(session.getNodeOrNull("/mount/b"));
+    }
 
-        NewerJackrabbitNode old = mock(NewerJackrabbitNode.class, withSettings().extraInterfaces(Comparable.class));
-        when(old.getEstimatedDescendantNodeCount()).thenThrow(new AbstractMethodError());
-        Assert.assertSame(JackrabbitMethods.UNAVAILABLE, JackrabbitMethods.onNode(count, old));
+    @Test
+    public void expandedNamesComeFromTheServingSessionForTheUnwrappedItem() throws RepositoryException {
+        JackrabbitSession jcr = mock(JackrabbitSession.class);
+        JackrabbitSession mount = mock(JackrabbitSession.class);
+        ProxyJackrabbitSession session = new ProxyJackrabbitSession(null, jcr, mount, Collections.singleton("/mount"));
+
+        Node repositoryNode = node("/a");
+        when(repositoryNode.getSession()).thenReturn(jcr);
+        when(jcr.getExpandedPath(repositoryNode)).thenReturn("/{}a");
+        when(jcr.getExpandedName(repositoryNode)).thenReturn("{}a");
+        Node mountNode = node("/mount/b");
+        when(mountNode.getSession()).thenReturn(mount);
+        when(mount.getExpandedPath(mountNode)).thenReturn("/{}mount/{}b");
+
+        // Oak accepts only its own items, so the proxy must hand over the wrapped one
+        Assert.assertEquals("/{}a", session.getExpandedPath(new ProxyNode(session, repositoryNode)));
+        Assert.assertEquals("{}a", session.getExpandedName(new ProxyNode(session, repositoryNode)));
+        Assert.assertEquals("/{}mount/{}b", session.getExpandedPath(new ProxyNode(session, mountNode)));
+        verify(mount, never()).getExpandedPath(repositoryNode);
+        verify(jcr, never()).getExpandedPath(mountNode);
+    }
+
+    @Test
+    public void expandedNamesOfAMountWithoutTheJackrabbitApiAreUnsupported() throws RepositoryException {
+        Session mount = mock(Session.class);
+        ProxyJackrabbitSession session =
+                new ProxyJackrabbitSession(null, mock(JackrabbitSession.class), mount, Collections.singleton("/mount"));
+        Node mountNode = node("/mount/b");
+        when(mountNode.getSession()).thenReturn(mount);
+        Assert.assertThrows(
+                UnsupportedRepositoryOperationException.class,
+                () -> session.getExpandedPath(new ProxyNode(session, mountNode)));
+    }
+
+    @Test
+    public void nodeOrNullLookupsAndTheEstimateReachTheWrappedNode() throws RepositoryException {
+        ProxySession<Session> session =
+                new ProxySession<>(null, mock(Session.class), mock(Session.class), Collections.singleton("/mount"));
+        Node repositoryNode = node("/a");
+        JackrabbitNode jackrabbitNode = (JackrabbitNode) repositoryNode;
+        Node child = node("/a/b");
+        when(jackrabbitNode.getNodeOrNull("b")).thenReturn((JackrabbitNode) child);
+        Property property = mock(Property.class);
+        when(jackrabbitNode.getPropertyOrNull("b/p")).thenReturn(property);
+        when(jackrabbitNode.getEstimatedDescendantNodeCount()).thenReturn(42L);
+
+        ProxyNode proxy = new ProxyNode(session, repositoryNode);
+        Assert.assertEquals("/a/b", proxy.getNodeOrNull("b").getPath());
+        Assert.assertTrue(proxy.getPropertyOrNull("b/p") instanceof ProxyProperty);
+        Assert.assertNull(proxy.getNodeOrNull("missing"));
+        Assert.assertEquals(42L, proxy.getEstimatedDescendantNodeCount());
+        // one lookup each: no has-then-get pair
+        verify(repositoryNode, never()).hasNode(any());
+        verify(repositoryNode, never()).hasProperty(any());
+
+        Node plain = mock(Node.class);
+        when(plain.getPath()).thenReturn("/plain");
+        Assert.assertEquals(-1, new ProxyNode(session, plain).getEstimatedDescendantNodeCount());
     }
 
     @Test

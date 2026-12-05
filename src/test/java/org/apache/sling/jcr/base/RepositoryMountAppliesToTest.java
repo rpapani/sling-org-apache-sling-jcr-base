@@ -197,10 +197,10 @@ public class RepositoryMountAppliesToTest {
     }
 
     @Test
-    public void estimatedDescendantNodeCountIsUnknownWithoutTheRunningApiMethod() throws RepositoryException {
+    public void estimatedDescendantNodeCountIsUnknownForNodesWithoutTheJackrabbitApi() throws RepositoryException {
         Repository repository = startWithMount();
         Session session = repository.login();
-        // the JackrabbitNode API on the test class path predates getEstimatedDescendantNodeCount
+        // the mock repositories' nodes are plain javax.jcr nodes
         Assert.assertEquals(-1, ((ProxyNode) session.getNode("/root")).getEstimatedDescendantNodeCount());
         Assert.assertEquals(-1, ((ProxyNode) session.getNode("/mount")).getEstimatedDescendantNodeCount());
         session.logout();
