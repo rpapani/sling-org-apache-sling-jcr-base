@@ -24,6 +24,9 @@ import javax.jcr.RepositoryException;
 import javax.jcr.Session;
 import javax.jcr.Workspace;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -85,6 +88,7 @@ public class ProxyRepositoryLoginTest {
     public void theMountGetsTheParentSessionUnderTheDocumentedKey() throws RepositoryException {
         AtomicReference<Map<String, Object>> received = new AtomicReference<>();
         RepositoryMount mount = mock(RepositoryMount.class);
+        when(mount.appliesTo(any())).thenReturn(true);
         when(mount.login(any(), any(), any())).thenAnswer(invocation -> {
             received.set(invocation.getArgument(2));
             return mock(Session.class);
@@ -105,8 +109,57 @@ public class ProxyRepositoryLoginTest {
         Assert.assertSame(plainSession, received.get().get(RepositoryMount.PARENT_SESSION_KEY));
     }
 
+    @Test
+    public void aFailingAppliesToDoesNotLeakTheSession() throws RepositoryException {
+        Session jcrSession = mock(Session.class);
+        Repository jcr = mock(Repository.class);
+        when(jcr.login(null, null)).thenReturn(jcrSession);
+        RepositoryMount mount = mock(RepositoryMount.class);
+        when(mount.appliesTo(jcrSession)).thenThrow(new LinkageError("broken mount"));
+
+        ProxyRepository<Repository> repository = new ProxyRepository<>(jcr, mount, Collections.singleton("/mount"));
+        Assert.assertThrows(LinkageError.class, repository::login);
+        verify(jcrSession).logout();
+    }
+
+    @Test
+    public void aRepeatedlyFailingAppliesToLogsOneWarningPerMount() throws RepositoryException {
+        RepositoryMount mount = mock(RepositoryMount.class);
+        when(mount.appliesTo(any())).thenThrow(new IllegalStateException("broken mount"));
+        RepositoryMount other = mock(RepositoryMount.class);
+        when(other.appliesTo(any())).thenThrow(new IllegalStateException("other broken mount"));
+
+        PrintStream err = System.err;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured, true));
+        try {
+            // a proxy repository is created for every lookup of the repository
+            for (int i = 0; i < 3; i++) {
+                Assert.assertFalse(new ProxyRepository<>(mock(Repository.class), mount, Collections.singleton("/m"))
+                        .appliesTo(mock(Session.class)));
+            }
+            Assert.assertFalse(new ProxyRepository<>(mock(Repository.class), other, Collections.singleton("/m"))
+                    .appliesTo(mock(Session.class)));
+        } finally {
+            System.setErr(err);
+        }
+        String log = new String(captured.toByteArray(), StandardCharsets.UTF_8);
+        Assert.assertEquals(log, 2, occurrences(log, "WARN"));
+        Assert.assertEquals(log, 1, occurrences(log, "java.lang.IllegalStateException: broken mount"));
+        Assert.assertEquals(log, 1, occurrences(log, "java.lang.IllegalStateException: other broken mount"));
+    }
+
+    private static int occurrences(String text, String part) {
+        int count = 0;
+        for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + part.length())) {
+            count++;
+        }
+        return count;
+    }
+
     private static RepositoryMount failingMount() throws RepositoryException {
         RepositoryMount mount = mock(RepositoryMount.class);
+        when(mount.appliesTo(any())).thenReturn(true);
         when(mount.login(any(), any(), any())).thenThrow(new LoginException("mount down"));
         return mount;
     }

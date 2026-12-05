@@ -27,6 +27,7 @@ import javax.jcr.Session;
 import javax.jcr.SimpleCredentials;
 import javax.jcr.Value;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -35,8 +36,19 @@ import java.util.Set;
 import org.apache.jackrabbit.api.JackrabbitRepository;
 import org.apache.jackrabbit.api.JackrabbitSession;
 import org.apache.sling.jcr.base.spi.RepositoryMount;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class ProxyRepository<T extends Repository> implements Repository {
+    private static final Logger LOG = LoggerFactory.getLogger(ProxyRepository.class);
+
+    /**
+     * The mount whose failing {@code appliesTo} was last logged at WARN. A proxy repository is created per
+     * lookup, so this is kept across instances: a mount that fails on every login logs one stack trace at WARN,
+     * the others at DEBUG.
+     */
+    private static volatile WeakReference<Object> warnedMount = new WeakReference<>(null);
+
     public final T jcr;
     final T mount;
     final Set<String> mountPoints;
@@ -82,6 +94,10 @@ public class ProxyRepository<T extends Repository> implements Repository {
             throws LoginException, NoSuchWorkspaceException, RepositoryException {
         Session jcrSession = jcr.login(credentials, workspaceName);
         try {
+            if (!appliesTo(jcrSession)) {
+                return jcrSession;
+            }
+
             Session mountSession;
             if (mount instanceof JackrabbitRepository) {
                 Map<String, Object> attributes = new HashMap<>();
@@ -120,6 +136,10 @@ public class ProxyRepository<T extends Repository> implements Repository {
         }
         // the caller hands the session over: it is logged out if it cannot be returned
         try {
+            if (!appliesTo(session)) {
+                return session;
+            }
+
             Map<String, Object> attributes = new HashMap<>();
             attributes.put(RepositoryMount.PARENT_SESSION_KEY, session);
             Session mountSession = ((JackrabbitRepository) mount)
@@ -134,6 +154,30 @@ public class ProxyRepository<T extends Repository> implements Repository {
         } catch (RepositoryException | RuntimeException | Error e) {
             logout(session, e);
             throw e;
+        }
+    }
+
+    /**
+     * Whether the mount wants {@code session}, a session just created by the underlying repository. A mount
+     * that is not a {@link RepositoryMount}, or does not say otherwise, applies to every session.
+     */
+    boolean appliesTo(Session session) {
+        if (!(mount instanceof RepositoryMount)) {
+            return true;
+        }
+        try {
+            return ((RepositoryMount) mount).appliesTo(session);
+        } catch (RuntimeException e) {
+            if (warnedMount.get() != mount) {
+                warnedMount = new WeakReference<>(mount);
+                LOG.warn(
+                        "RepositoryMount.appliesTo failed; handing out the session without the mount"
+                                + " (further failures are logged at DEBUG)",
+                        e);
+            } else {
+                LOG.debug("RepositoryMount.appliesTo failed; handing out the session without the mount", e);
+            }
+            return false;
         }
     }
 

@@ -42,6 +42,10 @@ public class ProxyJackrabbitRepository extends ProxyRepository<JackrabbitReposit
             throws LoginException, NoSuchWorkspaceException, RepositoryException {
         Session jcrSession = jcr.login(credentials, workspaceName, attributes);
         try {
+            if (!appliesTo(jcrSession)) {
+                return jcrSession;
+            }
+
             if (attributes == null) {
                 attributes = new HashMap<>();
             }
