@@ -1,7 +1,16 @@
 Bundle-Category: sling,jcr,jackrabbit
 Provide-Capability: osgi.service;objectClass:List<String>="javax.jcr.Repository,org.apache.sling.jcr.api.SlingRepository"
+# The mount proxies implement Jackrabbit API provider types, for which bnd would derive minor-version
+# ranges; that would stop the bundle resolving on older repositories and on every new API minor version.
+# Keep the consumer ranges the bundle had when it compiled against jackrabbit-api 2.13.4: each newer
+# method the proxies call is called only from their own implementation of that same method.
 # The bundle uses only the slf4j 1.x API (Logger, LoggerFactory), which slf4j 2 keeps: accept both, as
 # the bundle did before it was built against slf4j 2.
 Import-Package:  org.apache.jackrabbit.rmi.*;resolution:=optional, \
+  org.apache.jackrabbit.api;version="[2.4,3)", \
+  org.apache.jackrabbit.api.security;version="[2.3,3)", \
+  org.apache.jackrabbit.api.security.authorization;version="[2.3,3)", \
+  org.apache.jackrabbit.api.security.principal;version="[2.3,3)", \
+  org.apache.jackrabbit.api.security.user;version="[2.4,3)", \
   org.slf4j;version="[1.7,3)", \
   *

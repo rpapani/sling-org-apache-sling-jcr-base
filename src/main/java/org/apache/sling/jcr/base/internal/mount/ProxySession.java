@@ -87,6 +87,15 @@ public class ProxySession<T extends Session> implements Session {
                         || mountPoints.stream().anyMatch(mountPoint -> path.startsWith(mountPoint + "/")));
     }
 
+    /**
+     * Whether {@code item} was served by the mount. Items carry the session they were read through; anything not
+     * read through the mount session comes from the repository (whose session may be wrapped by the platform,
+     * so it is not compared by identity).
+     */
+    boolean isFromMount(Item item) throws RepositoryException {
+        return item.getSession() == this.mount;
+    }
+
     boolean isMountParent(String path) {
         return mountPoints.stream().anyMatch(mountPoint -> mountPoint.startsWith((path + "/").replace("//", "/")));
     }

@@ -63,6 +63,7 @@ public class ProxyJackrabbitSession extends ProxySession<JackrabbitSession> impl
         return new ProxyUserManager(this, jcr.getUserManager(), ((JackrabbitSession) mount).getUserManager());
     }
 
+    @Override
     public Item getItemOrNull(String absPath) throws RepositoryException {
         if (super.itemExists(absPath)) {
             return super.getItem(absPath);
@@ -71,6 +72,7 @@ public class ProxyJackrabbitSession extends ProxySession<JackrabbitSession> impl
         }
     }
 
+    @Override
     public Property getPropertyOrNull(String absPath) throws RepositoryException {
         if (super.propertyExists(absPath)) {
             return super.getProperty(absPath);
@@ -79,11 +81,39 @@ public class ProxyJackrabbitSession extends ProxySession<JackrabbitSession> impl
         }
     }
 
+    @Override
     public Node getNodeOrNull(String absPath) throws RepositoryException {
         if (super.nodeExists(absPath)) {
             return super.getNode(absPath);
         } else {
             return null;
         }
+    }
+
+    /**
+     * Expanded names and paths are computed by the session that served the item, on the item it served: Oak
+     * accepts only its own items here, so a proxy item is unwrapped first.
+     */
+    @Override
+    public String getExpandedName(Item item) throws RepositoryException {
+        Item served = unwrap(item);
+        return servingSession(served).getExpandedName(served);
+    }
+
+    @Override
+    public String getExpandedPath(Item item) throws RepositoryException {
+        Item served = unwrap(item);
+        return servingSession(served).getExpandedPath(served);
+    }
+
+    /** The session {@code item} came from, which must have the Jackrabbit API. */
+    private JackrabbitSession servingSession(Item item) throws RepositoryException {
+        if (!isFromMount(item)) {
+            return this.jcr;
+        }
+        if (this.mount instanceof JackrabbitSession) {
+            return (JackrabbitSession) this.mount;
+        }
+        throw new UnsupportedRepositoryOperationException("the mount session does not provide the Jackrabbit API");
     }
 }

@@ -51,7 +51,10 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.Calendar;
 
-public class ProxyNode extends ProxyItem<Node> implements Node {
+import org.apache.jackrabbit.api.JackrabbitNode;
+import org.apache.jackrabbit.oak.commons.PathUtils;
+
+public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
     public ProxyNode(ProxySession mountSession, Node node) {
         super(mountSession, node);
     }
@@ -484,5 +487,52 @@ public class ProxyNode extends ProxyItem<Node> implements Node {
     public String[] getAllowedLifecycleTransistions()
             throws UnsupportedRepositoryOperationException, RepositoryException {
         return this.delegate.getAllowedLifecycleTransistions();
+    }
+
+    // --- org.apache.jackrabbit.api.JackrabbitNode ---------------------------------------------------------
+    // Callers commonly cast nodes of a Jackrabbit/Oak repository to JackrabbitNode, so a proxy that implemented
+    // only javax.jcr.Node would fail with a ClassCastException on those paths whenever a mount is active.
+    // getNodeOrNull, getPropertyOrNull and getParentOrNull keep their defaults, which resolve through this proxy;
+    // getEstimatedDescendantNodeCount (below) reaches the wrapped node, where the default would return -1.
+    // rename() and setMixins() are write operations delegated to the wrapped node when it is itself a JackrabbitNode.
+
+    /**
+     * The wrapped node's estimate, or {@code -1} (unknown) when it is not a {@code JackrabbitNode}. The estimate
+     * is the one of the side that serves this node: for a repository node above a mount point it does not cover
+     * the mount.
+     */
+    @Override
+    public long getEstimatedDescendantNodeCount() throws RepositoryException {
+        return this.delegate instanceof JackrabbitNode
+                ? ((JackrabbitNode) this.delegate).getEstimatedDescendantNodeCount()
+                : -1;
+    }
+
+    @Override
+    public void rename(String newName) throws RepositoryException {
+        // like ProxySession.move: a node cannot be moved across a mount boundary
+        String path = getPath();
+        String newPath = PathUtils.concat(PathUtils.getParentPath(path), newName);
+        if (this.mountSession.isMount(path) != this.mountSession.isMount(newPath)) {
+            throw new IllegalStateException("Rename between jcr and mount not supported");
+        }
+        if (this.delegate instanceof JackrabbitNode) {
+            ((JackrabbitNode) this.delegate).rename(newName);
+        } else {
+            throw new UnsupportedRepositoryOperationException(
+                    "rename is not supported on a non-Jackrabbit mounted node");
+        }
+    }
+
+    @Override
+    public void setMixins(String[] mixinNames)
+            throws NoSuchNodeTypeException, VersionException, ConstraintViolationException, LockException,
+                    RepositoryException {
+        if (this.delegate instanceof JackrabbitNode) {
+            ((JackrabbitNode) this.delegate).setMixins(mixinNames);
+        } else {
+            throw new UnsupportedRepositoryOperationException(
+                    "setMixins is not supported on a non-Jackrabbit mounted node");
+        }
     }
 }
