@@ -94,11 +94,12 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <!-- the Jackrabbit API of Oak 2.4 (AEM 6.6): the proxies implement JackrabbitSession and JackrabbitNode
-                 and must provide every method the running API declares, so they compile against it -->
+            <!-- the mount proxies implement Jackrabbit API interfaces (JackrabbitSession, JackrabbitNode, ...),
+                 so they compile against the current API to provide every method it declares. bnd.bnd keeps
+                 the import ranges the bundle had with jackrabbit-api, so it resolves wherever it did before -->
             <groupId>org.apache.jackrabbit</groupId>
             <artifactId>oak-jackrabbit-api</artifactId>
-            <version>2.4.0</version>
+            <version>2.8.0</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
