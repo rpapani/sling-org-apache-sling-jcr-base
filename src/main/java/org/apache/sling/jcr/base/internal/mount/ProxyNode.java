@@ -214,7 +214,8 @@ public class ProxyNode extends ProxyItem<Node> implements Node, JackrabbitNode {
 
     @Override
     public Property getProperty(String relPath) throws PathNotFoundException, RepositoryException {
-        return this.mountSession.wrap(this.delegate.getProperty(relPath));
+        // like getNode and hasProperty: the path may lead into or out of a mount point
+        return this.mountSession.getProperty(concat(getPath(), relPath));
     }
 
     @Override
